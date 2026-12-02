@@ -22,7 +22,9 @@ from core.phone import ElementNotFound
 from core.schedule import At, utcnow
 from core.task import job
 from jobs.online_rewards import ROW_BUTTON_X, close_panel, find_daily_row, open_daily_tab
+from jobs.troops_training import centre_on
 from regions import (
+    BARRACKS_NAME,
     CRUCIBLE_REFINE,
     CRUCIBLE_REMAINING,
     CRUCIBLE_SUPER_X1,
@@ -55,7 +57,7 @@ from regions import (
     VIP_TITLE,
     VIP_XP_CHEST,
 )
-from town import LABEL_TO_BUILDING, MAP_AREA, TOWN, go_to_building
+from town import MAP_AREA, go_to_building
 
 if TYPE_CHECKING:
     from logging import Logger
@@ -345,22 +347,45 @@ def gem_price(img: Image, xy: tuple[int, int]) -> bool:
 
 
 def cassie_recruit(app: Kingshot, phone: Phone, log: Logger):
-    """Town: Stable, Barracks, Range and Enlistment Office can each show a bubble with Cassie's picture; tap every
-    one (instant, no pop-up). The first three stand together, so one stop often shows several bubbles."""
-    view, tapped = app.town_from_launch(phone, log), 0
-    for name in ("Barracks", "Enlistment Office"):
-        x, y = go_to_building(phone, log, name, view=view)
-        view = (TOWN[name][0] - x, TOWN[name][1] + LABEL_TO_BUILDING - y)  # where the view is now
-        for _ in range(4):
-            phone.forget_screen()
-            m = vision.find_image(phone.screen(), "cassie_bubble", MAP_AREA, threshold=0.75, scales=BUBBLE_SCALES)
-            if not m:
-                break
-            phone.tap_xy(*m.center)
-            tapped += 1
-            time.sleep(5)
+    """Town buildings that can show a bubble with Cassie's picture; tap every one (instant, no pop-up):
+    - Enlistment Office: the town map (go_to_building, from the freshly launched view);
+    - Barracks, Stable, Range: side panel -> Town tab -> Troops Training: its row's arrow (the town centred on it,
+      as troops_training gets there) -> Back closes its menu (it covers the bubble).
+    Only the bubble is looked for around them. A failed Enlistment Office doesn't stop the other three; the part
+    fails after them (the retry runs it again)."""
+    tapped, error = 0, None
+    try:
+        go_to_building(phone, log, "Enlistment Office", view=app.town_from_launch(phone, log))
+        tapped += tap_cassie(phone, log, "Enlistment Office")
+    except (ElementNotFound, RuntimeError) as e:
+        log.warning("cassie: Enlistment Office not reached (%s)", e)
+        error = e
+    for building in ("Barracks", "Stable", "Range"):
+        centre_on(app, phone, log, building)
+        time.sleep(2)  # the view slides there
+        if phone.exists(text=building, region=BARRACKS_NAME, timeout=1):  # idle: its menu is open
+            phone.back()
+            time.sleep(1.5)
+        tapped += tap_cassie(phone, log, building)
     app.town_view = None
     log.info("cassie: %d bubble(s) tapped", tapped)
+    if error:
+        raise RuntimeError(f"Enlistment Office not reached: {error}")
+
+
+def tap_cassie(phone: Phone, log: Logger, where: str) -> int:
+    """Tap every Cassie bubble on screen (each one goes away when tapped). Returns how many."""
+    tapped = 0
+    for _ in range(4):
+        phone.forget_screen()
+        m = vision.find_image(phone.screen(), "cassie_bubble", MAP_AREA, threshold=0.75, scales=BUBBLE_SCALES)
+        if not m:
+            break
+        phone.tap_xy(*m.center)
+        tapped += 1
+        log.info("cassie: tapped a bubble at %s (%s view, score %.2f)", m.center, where, m.score)
+        time.sleep(5)
+    return tapped
 
 
 def truegold_crucible(app: Kingshot, phone: Phone, log: Logger):

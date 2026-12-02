@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
 NO_TIMER_WAIT = timedelta(hours=1)  # no countdown read at all: look again this soon
 TROOP_KIND = {"Barracks": "Infantry", "Stable": "Cavalry", "Range": "Archers"}
+SIDE_ROW = {"Barracks": "Infantry", "Stable": "Cavalry", "Range": "Archer"}  # the side panel's Troops Training rows
 # training page title: "Apex Infantry", "Truegold Archers", ... (the helmet over the "d" can hide it: "Truegol")
 TROOP_TITLE = re.compile(r"Apex|Truegol")
 TROOPS_QUANTITY = {  # defaults; jobs.toml [troops_training.quantity] overrides them
@@ -125,15 +126,21 @@ def quantity_for(tab: str) -> int:
         return TROOPS_QUANTITY[tab]
 
 
-def open_training(app: Kingshot, phone: Phone, log: Logger) -> None:
-    """World map -> side panel -> Town tab -> Infantry's green arrow -> Barracks menu -> Train -> training page."""
+def centre_on(app: Kingshot, phone: Phone, log: Logger, building: str = "Barracks") -> None:
+    """World map -> side panel -> Town tab -> Troops Training: the building's row (Infantry / Cavalry / Archers),
+    its green arrow -> the town, centred on that building (wherever the town's buildings are); idle: its menu open."""
     open_side_panel(app, phone, log)
     if not phone.exists(text="Troops Training", region=SIDE_PANEL, timeout=2):  # the Town tab is preselected
         phone.tap_xy(*SIDE_PANEL_TOWN_TAB)
         phone.wait_for(text="Troops Training", region=SIDE_PANEL, timeout=5)
-    m = phone.wait_for(text="Infantry", region=SIDE_PANEL, timeout=5)
+    m = phone.wait_for(text=SIDE_ROW[building], region=SIDE_PANEL, timeout=5)
     phone.tap_xy(ROW_BUTTON_X, m.center[1] + 20)  # the row's green arrow (right end)
-    app.town_view = None  # the town is now centred on the Barracks
+    app.town_view = None  # the town is now centred on the building
+
+
+def open_training(app: Kingshot, phone: Phone, log: Logger) -> None:
+    """centre_on the Barracks -> Barracks menu -> Train -> training page."""
+    centre_on(app, phone, log)
     # idle: its menu is open (name shown); troops ready: a bubble over it instead, no name or menu: tap the building
     # (the first tap only collects them, the next opens its menu)
     for _ in range(3):
