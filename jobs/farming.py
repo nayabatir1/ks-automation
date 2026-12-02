@@ -657,18 +657,31 @@ def recall_gathering(phone: Phone, log: Logger, secured: bool = False) -> int:
 
 
 def recall_longest(phone: Phone, log: Logger) -> bool:
-    """Recall the unsecured gathering march of ours with the most gathering time left (frees a march for another job;
-    farming sends it again). False if there's none, or no timer reads."""
+    """Free one march for another job (intel's bear / lion). Marches out beyond jobs.toml [farming] (more secured
+    gathering than `secured`, more unsecured than `queues`) go first; else any unsecured gathering march. Either way
+    the one with the most gathering time left is recalled (farming sends it again). False if there's none."""
     on_world_map(phone)
-    rows = [m for m in march_rows(phone) if m.kind and not m.secured and m.status.startswith("Gather") and m.timer]
-    if not rows:
+    rows = [m for m in march_rows(phone) if m.status.startswith("Gather")]
+    secured = [m for m in rows if m.secured]
+    unsecured = [m for m in rows if m.kind and not m.secured]
+    extra = (secured if len(secured) > secured_marches() else []) + (
+        unsecured if len(unsecured) > farming_queues() else []
+    )
+    pick = extra or unsecured
+    if not pick:
         return False
-    m = max(rows, key=lambda r: r.timer or timedelta())
+    m = max(pick, key=lambda r: r.timer or timedelta())
     phone.tap_xy(MARCH_RECALL_X, m.y)  # the teal return arrow at the row's right end
     confirm = phone.wait_for(text="Confirm", region=RECALL_CONFIRM, timeout=5)  # "Recall squad?"
     phone.tap_xy(*confirm.center)
     time.sleep(1.5)
-    log.info("recalled the %s march with the most gathering left (%s)", m.kind, m.timer)
+    log.info(
+        "recalled the %s%s march with the most gathering left (%s)%s",
+        "secured " if m.secured else "",
+        m.kind or "gathering",
+        m.timer or "timer unread",
+        " (over jobs.toml's count)" if extra else "",
+    )
     return True
 
 

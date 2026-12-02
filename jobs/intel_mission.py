@@ -99,7 +99,7 @@ def wait_for_free_march(phone: Phone, log: Logger, timeout: float = 600) -> bool
         if not recalled and not rally and not any(q.returning for q in slots):
             recalled = recall_longest(phone, log)
             if not recalled:
-                log.info("intel: no gathering march to recall (or its timer didn't read)")
+                log.info("intel: no gathering march to recall")
         if time.time() > end:
             log.info("intel: still no free march after %d s; carrying on (bear / lion get skipped)", timeout)
             return recalled
