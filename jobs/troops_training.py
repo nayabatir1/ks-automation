@@ -14,6 +14,10 @@ import time
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+import cv2
+import numpy as np
+import pytesseract
+
 from core import switches, vision
 from core.task import job
 from core.timeparse import parse_duration
@@ -48,7 +52,8 @@ TROOPS_QUANTITY = {  # defaults; jobs.toml [troops_training.quantity] overrides 
     "Range": 820,
 }
 QTY_BOX = (810, 1892)  # the quantity box
-MENU_TRAIN = (722, 1316)  # the Barracks menu's Train, with the Barracks centred by the side panel's arrow
+MENU_LABELS = (0.0, 0.5, 1.0, 0.66)  # the Barracks menu's labels (Details, Train, ...; number and places vary)
+MENU_ICON_ABOVE = 90  # px from a menu label up to its round button
 BARRACKS_XY = (527, 1053)  # the Barracks itself, centred the same way
 
 
@@ -150,8 +155,27 @@ def open_training(app: Kingshot, phone: Phone, log: Logger) -> None:
     else:
         phone.wait_for(text="Barracks", region=BARRACKS_NAME, timeout=5)
     time.sleep(1)  # the menu pops up after the name
-    phone.tap_xy(*MENU_TRAIN)  # highlighted (a hand points at it): neither its icon nor its label read reliably
+    phone.tap_xy(*menu_train(phone))
     phone.wait_for(text=TROOP_TITLE, region=TRAIN_TITLE, timeout=10)
+
+
+def menu_train(phone: Phone) -> tuple[int, int]:
+    """Where to tap the Barracks menu's Train. Its buttons sit on an arc and move with their number (Details,
+    Upgrade, Train; at max level no Upgrade: Details, Train; upgrading: Details, Finish, Speedups, Train); Details
+    is first, Train last at the same height. OCR reads "Details"; "Train" (a pointing hand and a glow on it) only
+    from its white letters: the whole row right of Details is read that way and Train tapped where it is."""
+    details = phone.wait_for(text="Details", region=MENU_LABELS, timeout=5)
+    x0, y = details.center
+    img = phone.last_screen
+    x1 = x0 + 90  # past "Details"
+    hsv = cv2.cvtColor(img[y - 24 : y + 24, x1:], cv2.COLOR_BGR2HSV)
+    mask = ((hsv[:, :, 1] < 60) & (hsv[:, :, 2] > 200)).astype(np.uint8) * 255  # white letters only
+    big = cv2.resize(255 - mask, None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST)
+    data = pytesseract.image_to_data(big, config="--psm 11", output_type=pytesseract.Output.DICT)
+    for word, left, width in zip(data["text"], data["left"], data["width"], strict=True):
+        if "rain" in word:
+            return x1 + (left + width // 2) // 3, y - MENU_ICON_ABOVE
+    raise RuntimeError(f"Barracks menu: no Train right of Details at {details.center}")
 
 
 def set_quantity(phone: Phone, quantity: int) -> None:
