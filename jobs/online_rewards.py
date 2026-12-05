@@ -136,7 +136,7 @@ def online_rewards(app: Kingshot, phone: Phone, log: Logger):
 
 
 def read_countdown(phone: Phone, log: Logger) -> timedelta | None:
-    """The chest screen's countdown, once two readings in a row agree (within a few seconds); None if they never
+    """The chest screen's countdown, once two good readings agree (within a few seconds); None if they never
     do, with every reading logged."""
     readings, last = [], None
     for _ in range(10):
@@ -146,7 +146,8 @@ def read_countdown(phone: Phone, log: Logger) -> timedelta | None:
         if now is not None and last is not None and abs((last - now).total_seconds()) <= 5:
             return now
         readings.append(text.replace("\n", " | "))
-        last = now
+        if now is not None:  # a blank read (every other one, 12-01..12-05) keeps the last good one to compare with
+            last = now
         time.sleep(0.5)
     log.info("countdown readings never agreed: %s", readings)
     return None
