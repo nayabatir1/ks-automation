@@ -1,27 +1,46 @@
 #!/bin/bash
-# One-time setup. Run from the project folder:  sudo ./install.sh
-# Installs packages, creates the venv, installs + starts the systemd timer, enables NTP.
+# One-time setup. Run from the project folder as your normal user (not sudo):  ./install.sh
+# Installs packages, creates the venv, installs + starts the systemd user timer, enables NTP.
+# The units are user units (~/.config/systemd/user); sudo is only asked for apt, linger and NTP.
 set -euo pipefail
-[ "$(id -u)" = 0 ] || { echo "run with sudo: sudo ./install.sh"; exit 1; }
+[ "$(id -u)" != 0 ] || { echo "run as your normal user, not root: ./install.sh"; exit 1; }
 DIR="$(cd "$(dirname "$0")" && pwd)"
-USR="${SUDO_USER:?run with sudo from your normal user, not as root}"
+UNITS="$HOME/.config/systemd/user"
 
 echo "== packages"
-apt-get install -y adb tesseract-ocr python3-venv unzip
+sudo apt-get install -y adb tesseract-ocr python3-venv unzip
 
 echo "== python venv"
-sudo -u "$USR" bash -c "cd '$DIR' && [ -x .venv/bin/python ] || python3 -m venv .venv; .venv/bin/pip install -q -r requirements.txt"
+[ -x "$DIR/.venv/bin/python" ] || python3 -m venv "$DIR/.venv"
+"$DIR/.venv/bin/pip" install -q -r "$DIR/requirements.txt"
 
-echo "== systemd units"
-for f in adb-server.service android-cron.service android-cron.timer; do
-  sed -e "s|__USER__|$USR|g" -e "s|__DIR__|$DIR|g" "$DIR/systemd/$f" > "/etc/systemd/system/$f"
+echo "== old units (if any): system-wide ones, and the user timer's old name android-cron"
+for f in android-cron.timer android-cron.service adb-server.service; do
+  if [ -e "/etc/systemd/system/$f" ]; then
+    sudo systemctl disable --now "$f" || true
+    sudo rm -f "/etc/systemd/system/$f"
+  fi
 done
-sudo -u "$USR" adb kill-server 2>/dev/null || true   # the service takes over the adb server
-systemctl daemon-reload
-systemctl enable --now adb-server.service android-cron.timer
+sudo systemctl daemon-reload
+for f in android-cron.timer android-cron.service; do
+  if [ -e "$UNITS/$f" ]; then
+    systemctl --user disable --now "$f" || true
+    rm -f "$UNITS/$f"
+  fi
+done
+
+echo "== systemd user units"
+mkdir -p "$UNITS"
+for f in adb-server.service ks-automation.service ks-automation.timer; do
+  sed -e "s|__DIR__|$DIR|g" "$DIR/systemd/$f" > "$UNITS/$f"
+done
+adb kill-server 2>/dev/null || true   # the service takes over the adb server
+sudo loginctl enable-linger "$USER"   # user units run without a login and start at boot
+systemctl --user daemon-reload
+systemctl --user enable --now adb-server.service ks-automation.timer
 
 echo "== time sync"
-timedatectl set-ntp true
+sudo timedatectl set-ntp true
 
-echo; systemctl list-timers android-cron.timer --no-pager
+echo; systemctl --user list-timers ks-automation.timer --no-pager
 echo; echo "done. logs: $DIR/logs/runner.log   status: $DIR/.venv/bin/python run.py --list"

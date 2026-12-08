@@ -63,12 +63,13 @@ nomadic_merchant = false    # dailies skips this part
 `run.py --timeline` then leaves it out, and `--list` shows it as "no". `run.py --job` / `--part` still run it when
 you ask for it (for testing).
 
-Turn the automation off for good / back on (needs sudo):
+Turn the automation off for good / back on (user units, no sudo):
 
 ```bash
-sudo systemctl disable --now android-cron.timer     # off (also after reboots)
-sudo systemctl enable  --now android-cron.timer     # on again
-systemctl list-timers android-cron.timer --no-pager # check
+systemctl --user disable --now ks-automation.timer     # off (also after reboots)
+systemctl --user enable  --now ks-automation.timer     # on again
+systemctl --user list-timers ks-automation.timer --no-pager # check
+journalctl --user -u ks-automation -f                  # systemd's log of the runs
 ```
 
 Nothing is lost when it's off: code, `state.json` and logs stay.
@@ -252,7 +253,7 @@ Phone: Developer options → **USB debugging** on, accept "Allow USB debugging" 
 **None** or Swipe (a PIN goes in `.env` as `PHONE_PIN=1234`).
 
 ```bash
-sudo ./install.sh     # apt packages, .venv, systemd timer (every minute), adb server, NTP
+./install.sh          # apt packages, .venv, systemd user timer (every minute), adb server, NTP (asks sudo)
 adb devices           # the phone must show "device"
 ```
 

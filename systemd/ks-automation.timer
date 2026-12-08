@@ -1,5 +1,5 @@
 [Unit]
-Description=android-cron: check for due phone tasks every minute
+Description=ks-automation: check for due phone tasks every minute
 
 [Timer]
 OnCalendar=*-*-* *:*:00

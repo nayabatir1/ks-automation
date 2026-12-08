@@ -1,12 +1,10 @@
 [Unit]
-Description=adb server for android-cron
-After=network.target
+Description=adb server for ks-automation
 
 [Service]
-User=__USER__
 ExecStart=/usr/bin/adb server nodaemon
 Restart=always
 RestartSec=5
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
