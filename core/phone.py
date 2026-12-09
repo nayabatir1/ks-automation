@@ -414,8 +414,12 @@ class Phone:
         self._adb(
             "shell", "for p in $(pidof com.android.commands.monkey); do kill $p; done", check=False
         )  # a leftover from a crashed run
+        # --ignore-crashes / --ignore-timeouts: by default monkey quits at its next command once ANY app has crashed
+        # or hung (12-09: disabling the Samsung keyboard crashed it, monkey quit mid-tap and conquest failed)
         self._monkey_proc = subprocess.Popen(
-            ["adb"] + (["-s", self.serial] if self.serial else []) + ["shell", "monkey", "--port", str(port)],
+            ["adb"]
+            + (["-s", self.serial] if self.serial else [])
+            + ["shell", "monkey", "--ignore-crashes", "--ignore-timeouts", "--port", str(port)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -511,9 +515,12 @@ class Phone:
             try:
                 time.sleep(seconds)
             finally:
-                self._monkey_cmd(f"touch up {x} {y}")  # always lift the finger, even on a timeout
-        else:
-            self.shell(f"input swipe {x} {y} {x} {y} {int(seconds * 1000)}", timeout=seconds + 15)
+                lifted = self._monkey_cmd(f"touch up {x} {y}")  # always lift the finger, even on a timeout
+            if lifted:
+                return
+            # monkey died between down and up: that touch never landed (online_rewards 12-01, recruit_heroes and
+            # conquest 12-09 failed on it), so do the whole touch again with `input`
+        self.shell(f"input swipe {x} {y} {x} {y} {int(seconds * 1000)}", timeout=seconds + 15)
 
     def swipe(self, x1: float, y1: float, x2: float, y2: float, ms: int = 300) -> None:
         # `input swipe`, not monkey: monkey's step-by-step "touch move" doesn't drag Unity lists.
