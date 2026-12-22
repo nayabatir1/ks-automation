@@ -39,6 +39,20 @@ from regions import (
 
 TAP_TO_CLOSE = re.compile(r"Tap (to close|anywhere|any blank)", re.IGNORECASE)  # pop-ups closed by a tap
 
+TYRANT_TITLE = (0, 0.36, 1, 0.44)  # "Palace Occupied!" banner of the Tyrant announcement (seen 2026-12-22)
+
+# A new game version is out: the game sits on "Checking version info" (bottom bar) and never loads.
+CHECKING_VERSION = "Checking version info"
+PLAY_STORE = "com.android.vending"
+PLAY_BUTTONS = (0, 0.33, 1, 0.55)  # the game's Google Play sheet: Uninstall | Update / Play (seen 2026-12-22)
+PLAY_UPDATE = re.compile(r"\bUpdate\b", re.IGNORECASE)
+PLAY_BUSY = re.compile(r"\bCancel\b|Pending|Installing|\d+\s*%", re.IGNORECASE)  # an update already under way
+PLAY_UP_TO_DATE = re.compile(r"\b(Play|Open)\b", re.IGNORECASE)
+
+
+class GameUpdating(Exception):
+    """The game is being updated in Google Play; the jobs retry after retry_minutes."""
+
 
 class Kingshot(Task):
     name = "kingshot"
@@ -53,7 +67,12 @@ class Kingshot(Task):
     # launch -> on_open -> [before_job -> job] ... -> close app. Jobs start on the city screen.
     def on_open(self, phone: Phone, log: Logger) -> None:
         self.open_game(phone, log)
-        self.close_popups(phone, log)
+        try:
+            self.close_popups(phone, log)
+        except ElementNotFound:
+            if phone.exists(text=CHECKING_VERSION, region=LOADING_REGION):
+                self.update_game(phone, log)  # always raises
+            raise
         self._just_opened = True
         self.town_view = (0, 0)  # fresh launch: town view centred on the Town Center
 
@@ -122,6 +141,33 @@ class Kingshot(Task):
         phone.wait_stable(region=NAV_REGION, timeout=60, still_for=2)  # bottom menu: event banners animate
         log.info("game loaded after %.0fs", time.monotonic() - t0)
 
+    def installed_version(self, phone: Phone) -> str:
+        m = re.search(r"versionName=(\S+)", phone.shell(f"dumpsys package {self.package}"))
+        return m.group(1) if m else "?"
+
+    def update_game(self, phone: Phone, log: Logger) -> None:
+        """Stuck on "Checking version info": a newer version is needed. Open the game's Google Play page and tap
+        Update (nothing else is ever tapped there), then raise GameUpdating so the jobs retry after retry_minutes,
+        by when it has installed. If Play has no update (Play / Open), it's something else, e.g. no internet."""
+        version = self.installed_version(phone)
+        log.info("stuck on %r (installed %s): opening Google Play", CHECKING_VERSION, version)
+        phone.shell(f"am start -a android.intent.action.VIEW -d market://details?id={self.package} -p {PLAY_STORE}")
+        which = phone.wait_any(
+            {"text": PLAY_UPDATE, "region": PLAY_BUTTONS},
+            {"text": PLAY_BUSY, "region": PLAY_BUTTONS},
+            {"text": PLAY_UP_TO_DATE, "region": PLAY_BUTTONS},
+            timeout=30,
+        )
+        if which == 2:
+            phone.home()
+            raise RuntimeError(f"stuck on {CHECKING_VERSION!r} but Google Play has no update ({version}): no internet?")
+        if which == 0:
+            phone.tap_xy(*phone.last_match.center)
+            phone.wait_for(text=PLAY_BUSY, region=PLAY_BUTTONS, timeout=30)
+            log.info("game update started in Google Play")
+        phone.home()  # the download goes on in the background
+        raise GameUpdating(f"game {version} is being updated in Google Play; jobs retry later")
+
     @staticmethod
     def _wait_gone_quietly(phone: Phone, **target: Any) -> None:
         """After closing a pop-up: wait (up to 3 s) until it has gone, so the same one isn't tapped twice.
@@ -169,6 +215,7 @@ class Kingshot(Task):
             "enter_game": {"text": "Enter Game", "region": RESOURCE_PACK_ENTER},  # after an update (resource pack box)
             "quit": {"text": "Quit game", "region": QUIT_TEXT},  # a Back too many on a main screen: always Cancel
             "tap_to_close": {"text": TAP_TO_CLOSE, "region": TAP_TO_CLOSE_REGION},  # e.g. "Chief Minister" appointment
+            "tyrant": {"text": "Palace Occupied", "region": TYRANT_TITLE},  # "Palace Occupied!" (Tyrant event): Back
             "main": also or {"text": "Backpack", "region": NAV_REGION},
         }
         failed: set[str] = set()
@@ -212,6 +259,10 @@ class Kingshot(Task):
             log.info("closing pop-up %d (%r at %s)", n, m.text, m.center)
             phone.tap_xy(*m.center)
             self._wait_gone_quietly(phone, text=TAP_TO_CLOSE, region=TAP_TO_CLOSE_REGION)
+        elif which == "tyrant":  # no X: Back closes it (the user's way)
+            log.info("pop-up %d: 'Palace Occupied!' (Tyrant) -> Back", n)
+            phone.back()
+            self._wait_gone_quietly(phone, text="Palace Occupied", region=TYRANT_TITLE)
         elif which == "enter_game":  # "Resource pack downloading...": always Enter Game (the user's choice)
             log.info("pop-up %d: resource pack -> Enter Game", n)
             phone.tap_xy(*phone.last_match.center)
