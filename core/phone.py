@@ -522,6 +522,25 @@ class Phone:
             # conquest 12-09 failed on it), so do the whole touch again with `input`
         self.shell(f"input swipe {x} {y} {x} {y} {int(seconds * 1000)}", timeout=seconds + 15)
 
+    def pinch(
+        self,
+        a: tuple[float, float],
+        a_to: tuple[float, float],
+        b: tuple[float, float],
+        b_to: tuple[float, float],
+        steps: int = 20,
+    ) -> None:
+        """Two fingers at once: finger 1 from a to a_to, finger 2 from b to b_to (towards each other = zoom out).
+        `input` has one finger and the phone refuses raw touch events, so it's monkey's PinchZoom from a script file
+        in /data/local/tmp, deleted again straight away (nothing stays on the phone)."""
+        self._screen_changed()
+        pts = [v for xy in (a, a_to, b, b_to) for v in self._xy(*xy)]
+        script = f"type= raw events\\ncount= 1\\nspeed= 1.0\\nstart data >>\\nPinchZoom({','.join(map(str, pts))},{steps})\\n"
+        path = "/data/local/tmp/ks_pinch.txt"
+        out = self.shell(f"printf '{script}' > {path} && monkey -v -f {path} 1 2>&1; rm -f {path}")
+        if "Events injected" not in out:
+            raise PhoneError(f"pinch failed: {out.strip()[-200:]}")
+
     def swipe(self, x1: float, y1: float, x2: float, y2: float, ms: int = 300) -> None:
         # `input swipe`, not monkey: monkey's step-by-step "touch move" doesn't drag Unity lists.
         self._screen_changed()
