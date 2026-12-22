@@ -19,6 +19,7 @@ from core import vision
 from core.schedule import At
 from core.task import job, run_parts
 from jobs.farming import to_world_map
+from jobs.online_rewards import find_daily_row, open_daily_tab
 from regions import (
     ARENA_CHALLENGE,
     ARENA_MY_RANK,
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
     from game import Kingshot
 
 
-@job(schedule=At("23:55", tz="UTC"), retry_minutes=1)  # failed: again on the next tick, before the reset
+@job(schedule=At("23:55", tz="UTC"))
 def arena(app: Kingshot, phone: Phone, log: Logger):
     run_parts(app, phone, log, {"pan_extra_intel_mission": pan_extra_intel_mission, "arena": fight_arena})
 
@@ -62,6 +63,15 @@ def pan_extra_intel_mission(app: Kingshot, phone: Phone, log: Logger):
     phone.wait_for(text="Town", region=NAV_REGION, timeout=10)
     phone.tap(text="Town", region=NAV_REGION)
     phone.wait_for(text="World", region=NAV_REGION, timeout=15)  # the town is shown where it was left
+
+
+def arena_in_side_panel(app: Kingshot, phone: Phone, log: Logger) -> vision.Match | None:
+    """World map -> side panel -> Daily tab -> the "Arena" row ("Challenge attempts: 5/5"), found by reading as the
+    list scrolls (done items drop off, so it moves). None if it's not in the list."""
+    open_daily_tab(app, phone, log)
+    row = find_daily_row(phone, "Arena")
+    log.info("side panel: Arena row %s", f"at {row.center}" if row else "not found")
+    return row
 
 
 def fight_arena(app: Kingshot, phone: Phone, log: Logger):

@@ -226,14 +226,13 @@ def due_jobs(name: str, task: Task, state: State, now: datetime, ahead: timedelt
 
 
 def retry_at(job: Job) -> datetime:
-    """After a failure (the game didn't open / log in, or the job failed): try again after retry_minutes, also for
-    a job with fixed times (the only time a job runs outside its schedule). Its schedule never moves: a retry is
-    never later than the next slot, and after a run that went well the next run is the next slot again."""
+    """After a failure (the game didn't open / log in, or the job failed). A job with fixed times waits for its next
+    slot: it never runs outside its schedule, failed or not (the user's rule). Any other job tries again after
+    retry_minutes."""
     slot = job.schedule.next_slot(utcnow()) if job.schedule else None
-    if job.retry_minutes is None and slot:  # a job that doesn't retry: its next slot
+    if slot:
         return slot
-    retry = utcnow() + timedelta(minutes=job.retry_minutes or config.RETRY_MINUTES)
-    return min(retry, slot) if slot else retry
+    return utcnow() + timedelta(minutes=job.retry_minutes or config.RETRY_MINUTES)
 
 
 def next_time(job: Job, result: object) -> datetime:

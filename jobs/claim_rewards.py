@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 
 # 5:35am + 5:30pm IST, right after intel_mission (110). A failure isn't retried: it waits for the next slot.
-@job(schedule=At("00:05", "12:00", tz="UTC"), priority=115, retry_minutes=None)
+@job(schedule=At("00:05", "12:00", tz="UTC"), priority=115)
 def claim_rewards(app: Kingshot, phone: Phone, log: Logger):
     run_parts(
         app,

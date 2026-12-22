@@ -12,7 +12,8 @@ job that is due runs in that session. A job says when it can run next by returni
     timedelta(hours=3, minutes=12)   -> 3h12m from now (e.g. a countdown read from the screen)
     a datetime                       -> exactly then (naive = config.SCHEDULE_TZ)
     None                             -> next slot of its schedule= (or retry_minutes if it has none)
-A failed job is retried after retry_minutes (default config.RETRY_MINUTES; None: never, it waits for its next slot).
+A failed job with a schedule= waits for its next slot; any other is retried after retry_minutes
+(default config.RETRY_MINUTES).
 A job that never ran is due straight away.
 
 (A Task can also be a simple one-off with run() and schedule=; the runner still supports that.)
