@@ -40,7 +40,9 @@ def fountain(app: Kingshot, phone: Phone, log: Logger):
     phone.wait_for(text="My Island", region=ISLAND_TITLE, timeout=20)
     time.sleep(2)  # the camera glides to the fountain
 
-    phone.pinch((330, 750), (500, 1050), (750, 1650), (580, 1350))  # zoom out: both droplets on screen
+    phone.pinch(
+        (330, 750), (500, 1050), (750, 1650), (580, 1350), steps=200
+    )  # zoom out; a fast pinch (20 steps) is ignored
     time.sleep(1.5)
     collected = 0
     for _ in range(MAX_DROPLETS):
