@@ -20,6 +20,7 @@ Usage:
 
 import argparse
 import fcntl
+import json
 import logging
 import signal
 import sys
@@ -64,11 +65,12 @@ def setup_logging(verbose: bool) -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
-def acquire_lock():
-    """Only one runner at a time — if a long task is still going, the next tick just exits."""
+def acquire_lock(wait: bool = False):
+    """Only one runner at a time — if a long task is still going, the next tick just exits (or, with wait, waits
+    for it: a job started from Telegram)."""
     fh = open(config.LOCK_FILE, "w")  # noqa: SIM115 — must stay open for the whole run: it *is* the lock
     try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fh, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:
         return None
     return fh
@@ -264,6 +266,7 @@ def next_time(job: Job, result: object) -> datetime:
 
 
 HAND_PAUSE = "paused by hand"
+RUNNING_FILE = config.BASE_DIR / "running.json"  # the job running right now, for the Telegram /status
 _hand_run = False  # a --job run while paused by hand: the pause doesn't stop it (it still stops timer runs)
 
 
@@ -327,7 +330,13 @@ def run_batch(
             task.after_job(phone, jlog)
             return next_time(j, result)
 
-        status, error, nxt = call_with_timeout(timeout, work, key)
+        RUNNING_FILE.write_text(
+            json.dumps({"job": j.name, "part": ",".join(task.parts or []), "since": started.isoformat()})
+        )
+        try:
+            status, error, nxt = call_with_timeout(timeout, work, key)
+        finally:
+            RUNNING_FILE.unlink(missing_ok=True)
         if status != "ok" and check_session_taken(phone, task, name, j.name):
             return ok, True  # job state untouched: it runs again after the pause
         if status == "error" and task.dismiss_blocker(phone, jlog):  # e.g. a new pop-up covered what it looked for
@@ -335,8 +344,11 @@ def run_batch(
             status, error, nxt = call_with_timeout(timeout, work, key)
         secs = time.monotonic() - t0
         if status != "ok":
-            ok = False
             nxt = retry_at(j)
+        if task.parts is not None and task.previous_next_at:  # only some parts ran: the job keeps its time
+            nxt = task.previous_next_at
+        if status != "ok":
+            ok = False
             save_failure(phone, key)
             notify.send(
                 f"🔴 <b>{job_name(j.name)}</b>\n{notify.reason(status, error)}\n\n<i>Next try: {when_text(nxt)}</i>"
@@ -482,6 +494,7 @@ def main():
     ap.add_argument("--task", help="run this task now, ignoring schedule")
     ap.add_argument("--job", help="run only this job now")
     ap.add_argument("--part", help="with --job: run only these parts of the job, e.g. vip,deals (testing)")
+    ap.add_argument("--wait", action="store_true", help="with --job: wait for a running session instead of skipping")
     ap.add_argument("--list", action="store_true", help="list jobs and exit")
     ap.add_argument("--timeline", action="store_true", help="show what runs next, in order")
     ap.add_argument("--dry-run", action="store_true", help="show what is due, don't run")
@@ -575,7 +588,7 @@ def main():
     if not due:
         return 0  # quiet exit — the timer calls us every minute
 
-    lock = acquire_lock()
+    lock = acquire_lock(wait=args.wait and bool(args.job))
     if lock is None:
         log.info("Another run is still in progress; skipping this tick")
         return 0

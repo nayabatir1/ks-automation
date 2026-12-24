@@ -5,7 +5,8 @@ Runs on its own (systemd user service ks-telegram), next to the every-minute run
     TELEGRAM_TOKEN=123:abc    # from @BotFather
     TELEGRAM_CHAT_ID=12345    # only this chat is obeyed; leave it out once, send /start, and the bot tells you it
 
-Commands: /status, /next, /pause [2h], /resume, /edit (jobs, their parts and settings, by buttons), /cancel.
+Commands: /status, /next, /pause [2h], /resume, /start (run a job or a part now), /edit (jobs, their parts and
+settings, by buttons), /cancel, /help.
 Only the standard library: long polling on the Bot API, no webhook, nothing to open on the router.
 """
 
@@ -17,6 +18,9 @@ import json
 import logging
 import os
 import re
+import subprocess
+import sys
+import threading
 import time
 import tomllib
 import urllib.error
@@ -34,7 +38,7 @@ from core.schedule import utcnow
 from core.state import State
 from core.switches import SWITCHES_FILE
 from core.timeparse import parse_duration
-from run import HAND_PAUSE, job_next
+from run import HAND_PAUSE, RUNNING_FILE, job_next
 
 log = logging.getLogger("telegram")
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
@@ -49,8 +53,10 @@ COMMANDS = [
     ("next", "The next 3 jobs and their times"),
     ("pause", "Hold the bot, e.g. /pause 2h (1 h if no time given)"),
     ("resume", "Turn the bot back on now"),
+    ("start", "Run a job or one of its parts now: pick with buttons, or /start dailies gems"),
     ("edit", "Jobs, parts and settings: pick with buttons, or /edit farming queues 5"),
     ("cancel", "Stop an /edit that's waiting for a number"),
+    ("help", "What I can do"),
 ]
 
 
@@ -158,7 +164,20 @@ def status_text() -> str:
     else:
         lines = ["🟢 <b>The bot is on</b>"]
     if runner_busy():
-        lines.append("<i>A job is running right now.</i>")
+        try:
+            r = json.loads(RUNNING_FILE.read_text())
+            name = PARTS[r["job"]][r["part"]][0] if r["part"] in PARTS.get(r["job"], {}) else label(r["job"])
+            mins = round((utcnow() - datetime.fromisoformat(r["since"])).total_seconds() / 60)
+            since = (
+                "just started"
+                if mins < 1
+                else f"for {mins} min"
+                if mins < 60
+                else f"for {mins // 60} h {mins % 60:02d} min"
+            )
+            lines.append(f"▶️ <b>{name}</b> is running · <i>{since}</i>")
+        except (FileNotFoundError, ValueError, KeyError):
+            lines.append("<i>The game is open; the next job is about to start.</i>")
     s = next_session()
     if s:
         lines += ["", f"⏭ <b>Next</b> · {left(s[0])} · {at_html(s[0])}", *(f"• {label(n)}" for n in s[1])]
@@ -355,6 +374,70 @@ EDIT_HELP = (
 )
 
 
+# ------------------------------------------------------------------ /start: run a job now
+_starting: set[str] = set()  # "job" / "job.part" started from here and not finished yet
+
+
+def start_menu() -> Reply:
+    buttons = [(f"▶️ {label(n)}", f"run:{n}") for n in sorted(known_jobs(), key=label)]
+    return "▶️ <b>Start</b>\nWhich job do you want to run now?", buttons
+
+
+def parts_menu(job: str) -> Reply:
+    """A job with parts: the whole job, or one part."""
+    buttons = [("▶️ Whole job", f"run:{job}:")]
+    buttons += [(f"▶️ {name}", f"run:{job}:{key}") for key, (name, _) in PARTS[job].items()]
+    text = f"▶️ <b>{label(job)}</b>\nRun the whole job, or just one part?"
+    return text, [*buttons, ("« All jobs", "start")]
+
+
+def run_now(job: str, part: str = "") -> str:
+    """Start `run.py --job JOB [--part PART] --wait` in the background. The runner sends ✅ / 🔴 when it ends."""
+    name = PARTS[job][part][0] if part else label(job)
+    key = f"{job}.{part}" if part else job
+    p = pause.get()
+    if p and p["reason"] != HAND_PAUSE:
+        return (
+            f"🟡 <b>{name}</b> can't start: {REASONS.get(p['reason'], esc(p['reason']))}.\n<i>Send /resume first.</i>"
+        )
+    if key in _starting:
+        return f"<b>{name}</b> is already starting."
+    _starting.add(key)
+    cmd = [sys.executable, str(config.BASE_DIR / "run.py"), "--job", job, "--wait", *(["--part", part] if part else [])]
+
+    def go() -> None:
+        try:
+            r = subprocess.run(cmd, cwd=config.BASE_DIR, capture_output=True, text=True, timeout=3 * 3600, check=False)
+            out = r.stdout + r.stderr
+            if r.returncode and f".{job}: start" not in out:  # it never got to the job (no phone, paused, ...)
+                errors = [line.split("ERROR", 1)[1].strip() for line in out.splitlines() if "ERROR" in line]
+                why = esc(errors[-1]) if errors else f"run.py stopped (exit code {r.returncode})."
+                send(f"🔴 <b>{name}</b> didn't start\n{why}")
+        except subprocess.TimeoutExpired:
+            send(f"🔴 <b>{name}</b>\n<i>It was still waiting after 3 h and was given up.</i>")
+        finally:
+            _starting.discard(key)
+
+    threading.Thread(target=go, daemon=True).start()
+    if runner_busy():
+        return f"▶️ <b>{name}</b> starts when the running job finishes.\n<i>I'll tell you when it's done.</i>"
+    return f"▶️ <b>{name}</b> is starting.\n<i>I'll tell you when it's done.</i>"
+
+
+def start_typed(args: list[str]) -> Reply:
+    """/start JOB [PART], e.g. /start farming, /start dailies gems."""
+    job = {n.lower(): n for n in known_jobs()}.get(args[0].lower())
+    if not job:
+        return f"There's no job called <b>{esc(args[0])}</b>. Send /start to pick one from the list."
+    if len(args) == 1:
+        return run_now(job)
+    parts = {k.lower(): k for k in PARTS.get(job, {})}
+    if len(args) == 2 and args[1].lower() in parts:
+        return run_now(job, parts[args[1].lower()])
+    hint = f"Its parts: <code>{', '.join(PARTS[job])}</code>" if job in PARTS else "<i>It has no parts.</i>"
+    return f"<b>{label(job)}</b> has no part called <b>{esc(' '.join(args[1:]))}</b>.\n{hint}"
+
+
 def on_button(chat: str, data: str) -> Reply:
     """A tapped button: its callback data -> the next step (shown in place of the menu)."""
     kind, _, rest = data.partition(":")
@@ -362,6 +445,14 @@ def on_button(chat: str, data: str) -> Reply:
         _waiting.pop(chat, None)
     if kind == "edit":
         return edit_menu()
+    if kind == "start":
+        return start_menu()
+    if kind == "run":
+        job, _, part = rest.partition(":")
+        if job in known_jobs() and ":" not in rest and job in PARTS:
+            return parts_menu(job)
+        if job in known_jobs() and (not part or part in PARTS.get(job, {})):
+            return run_now(job, part)
     if kind == "job" and (rest == "settings" or rest in known_jobs()):
         return job_page(rest)
     section, _, key = rest.rpartition(":")
@@ -369,7 +460,7 @@ def on_button(chat: str, data: str) -> Reply:
         return toggle(section, key)
     if kind == "num" and (section, key) in SETTINGS:
         return ask_number(chat, section, key)
-    return "<i>That button is out of date. Send /edit again.</i>"
+    return "<i>That button is out of date. Send the command again.</i>"
 
 
 # ------------------------------------------------------------------ commands
@@ -380,7 +471,9 @@ def handle(text: str, chat: str = "") -> Reply:
     _waiting.pop(chat, None)  # any command ends a value prompt
     if cmd == "cancel":
         return "<i>Cancelled. Nothing changed.</i>"
-    if cmd in {"start", "help"}:
+    if cmd == "start":
+        return start_typed(args) if args else start_menu()
+    if cmd == "help":
         return "🤖 <b>What I can do</b>\n\n" + "\n".join(f"/{c}\n<i>{esc(d)}</i>" for c, d in COMMANDS)
     if cmd == "status":
         return status_text()

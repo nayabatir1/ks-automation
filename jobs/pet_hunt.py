@@ -34,7 +34,7 @@ PAW_REGION = (0.8, 0.7, 1, 0.86)  # world map: the paw button (right side, above
 BEAST_CAGE = (0.7, 0.85, 1, 0.93)  # Pet Skill: "Beast Cage" (bottom right, under the window)
 ADVENTURE = (0.7, 0.92, 1, 1)  # Beast Cage: the "Adventure" button (bottom right)
 ATTEMPTS = (0, 0.11, 1, 0.16)  # "Remaining attempts today: N" (under the title)
-CHEST_MAP = (0, 0.2, 1, 0.82)  # the chests and their timer pills
+CHEST_MAP = (0, 0.2, 1, 0.88)  # the chests and their timer pills (they move; a low one's timer is at ~0.82)
 TIMER = re.compile(r"\d:\d\d")
 DONE_MARGIN = timedelta(minutes=1)  # after the longest timer, so the hunt is surely claimable
 RESET = (0, 2)  # daily reset 00:00 UTC (+2 min): the attempts are full again
@@ -89,8 +89,10 @@ def close_pet_adventure(phone: Phone) -> None:
 
 
 def read_attempts(img) -> int | None:
-    m = re.search(r"attempts\D*(\d+)", " ".join(line.text for line in vision.ocr_lines(img, ATTEMPTS)), re.IGNORECASE)
-    return int(m.group(1)) if m else None
+    """ "Remaining attempts today: N". OCR reads a 0 as the letter O now and then."""
+    text = " ".join(line.text for line in vision.ocr_lines(img, ATTEMPTS))
+    m = re.search(r"attempts\D*?:?\s*([\dOo]+)\b", text, re.IGNORECASE)
+    return int(m.group(1).replace("O", "0").replace("o", "0")) if m else None
 
 
 def read_timers(img) -> list[timedelta]:
