@@ -1,0 +1,13 @@
+[Unit]
+Description=ks-automation: Telegram remote (pause / resume / reminders / jobs.toml)
+After=network-online.target
+
+[Service]
+WorkingDirectory=__DIR__
+EnvironmentFile=-__DIR__/.env
+ExecStart=__DIR__/.venv/bin/python __DIR__/telegram_bot.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

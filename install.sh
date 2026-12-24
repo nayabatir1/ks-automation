@@ -31,13 +31,14 @@ done
 
 echo "== systemd user units"
 mkdir -p "$UNITS"
-for f in adb-server.service ks-automation.service ks-automation.timer; do
+for f in adb-server.service ks-automation.service ks-automation.timer ks-telegram.service; do
   sed -e "s|__DIR__|$DIR|g" "$DIR/systemd/$f" > "$UNITS/$f"
 done
 adb kill-server 2>/dev/null || true   # the service takes over the adb server
 sudo loginctl enable-linger "$USER"   # user units run without a login and start at boot
 systemctl --user daemon-reload
 systemctl --user enable --now adb-server.service ks-automation.timer
+if grep -q "^TELEGRAM_TOKEN=" "$DIR/.env" 2>/dev/null; then systemctl --user enable --now ks-telegram.service; fi
 
 echo "== time sync"
 sudo timedatectl set-ntp true
