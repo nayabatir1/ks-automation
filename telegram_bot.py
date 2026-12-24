@@ -111,9 +111,10 @@ def upcoming() -> list[tuple[datetime, str]]:
     return sorted((i for i in items if i[0]), key=lambda i: i[0])
 
 
-def next_session() -> tuple[datetime, list[str]] | None:
-    """When the runner next opens the game and which jobs it runs then. A pause holds everything until it ends."""
-    items = upcoming()
+def next_session(skip: str = "") -> tuple[datetime, list[str]] | None:
+    """When the runner next opens the game and which jobs it runs then. A pause holds everything until it ends.
+    skip: the job running now (it still looks due until it ends)."""
+    items = [i for i in upcoming() if i[1] != skip]
     if not items:
         return None
     p = pause.get()
@@ -163,9 +164,11 @@ def status_text() -> str:
         ]
     else:
         lines = ["🟢 <b>The bot is on</b>"]
+    running = ""
     if runner_busy():
         try:
             r = json.loads(RUNNING_FILE.read_text())
+            running = r["job"]
             name = PARTS[r["job"]][r["part"]][0] if r["part"] in PARTS.get(r["job"], {}) else label(r["job"])
             mins = round((utcnow() - datetime.fromisoformat(r["since"])).total_seconds() / 60)
             since = (
@@ -178,7 +181,7 @@ def status_text() -> str:
             lines.append(f"▶️ <b>{name}</b> is running · <i>{since}</i>")
         except (FileNotFoundError, ValueError, KeyError):
             lines.append("<i>The game is open; the next job is about to start.</i>")
-    s = next_session()
+    s = next_session(skip=running)
     if s:
         lines += ["", f"⏭ <b>Next</b> · {left(s[0])} · {at_html(s[0])}", *(f"• {label(n)}" for n in s[1])]
     return "\n".join(lines)
