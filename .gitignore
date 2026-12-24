@@ -13,3 +13,5 @@ temp/
 test*
 concept.md
 jobs.toml
+reminded.json
+phone_tz.txt

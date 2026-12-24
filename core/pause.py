@@ -26,7 +26,7 @@ def get() -> dict | None:
     if until <= utcnow():
         config.PAUSE_FILE.unlink(missing_ok=True)
         log.info("Pause (%s) is over; running all pending jobs", data.get("reason", ""))
-        notify.send(f"🟢 the pause ({data.get('reason', '')}) is over; due jobs run now.")
+        notify.send("🟢 <b>The bot is back on.</b> Waiting jobs run now.")
         return None
     return {"until": until, "reason": data.get("reason", "")}
 

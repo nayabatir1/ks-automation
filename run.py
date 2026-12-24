@@ -9,7 +9,7 @@ After everything: put phone to sleep
 
 Usage:
     run.py                          run whatever is due now (this is what the timer calls)
-    run.py --list                   jobs, schedule, next run (IST + UTC), last result
+    run.py --list                   jobs, schedule, next run (local + UTC), last result
     run.py --timeline               every job in order of when it runs next
     run.py --dry-run                show what would run now, touch nothing
     run.py --job NAME               run one job now, ignoring its next-run time
@@ -34,13 +34,14 @@ from zoneinfo import ZoneInfo
 import config
 from core import notify, pause
 from core.loader import load_tasks
+from core.localtime import job_name, local_tz
+from core.localtime import when as when_text
 from core.phone import Phone, PhoneError, device_state
 from core.schedule import utcnow
 from core.state import State
 from core.task import Job, Task
 
 log = logging.getLogger("runner")
-IST = ZoneInfo("Asia/Kolkata")
 
 
 class TaskTimeout(BaseException):  # BaseException so a task's own `except Exception` can't swallow it
@@ -116,9 +117,10 @@ def check_session_taken(phone: Phone, task: Task, name: str, what: str = "") -> 
         log.warning(
             "=== %s: the account is in use on another device; not reconnecting, paused until %s", name, _fmt_both(until)
         )
+        stopped = f"<b>{job_name(what)}</b> was stopped. " if what and what != "opening the game" else ""
         notify.send(
-            f"🟡 account in use on another device ({what or name} stopped). Bot paused until {_fmt_both(until)}; "
-            "/resume to end it sooner."
+            f"🟡 <b>You're logged in on another device</b>\n{stopped}The bot waits until {when_text(until)}.\n\n"
+            "<i>Send /resume to start it sooner.</i>"
         )
     return taken
 
@@ -199,7 +201,7 @@ def run_simple(phone: Phone, name: str, task: Task, state: State) -> bool:
     try:
         if status != "ok":
             save_failure(phone, name)
-            notify.send(f"🔴 {name} ({status})\n{error}")
+            notify.send(f"🔴 <b>{job_name(name)}</b>\n{notify.reason(status, error)}")
     finally:
         close_app(phone, task)
 
@@ -207,6 +209,7 @@ def run_simple(phone: Phone, name: str, task: Task, state: State) -> bool:
     state.record(name, started, status, error, secs)
     if status == "ok":
         log.info("=== %s: done in %.1fs", name, secs)
+        notify.send(f"✅ <b>{job_name(name)}</b> is done · <i>{notify.took(secs)}</i>")
     return status == "ok"
 
 
@@ -281,7 +284,8 @@ def run_jobs(phone: Phone, name: str, task: Task, state: State, jobs: list[Job],
             close_app(phone, task)
         for j in jobs:
             state.record(f"{name}.{j.name}", utcnow(), status, f"app did not open: {error}", 0, retry_at(j))
-        notify.send(f"🔴 the game didn't open ({status})\n{error}\nJobs waiting: {', '.join(j.name for j in jobs)}")
+        waiting = ", ".join(job_name(j.name) for j in jobs)
+        notify.send(f"🔴 <b>The game didn't open</b>\n{notify.reason(status, error)}\n\n<i>Waiting: {waiting}</i>")
         return False
 
     ok = True
@@ -334,9 +338,15 @@ def run_batch(
             ok = False
             nxt = retry_at(j)
             save_failure(phone, key)
-            notify.send(f"🔴 {j.name} ({status})\n{error}\nNext try {_fmt_both(nxt)}")
+            notify.send(
+                f"🔴 <b>{job_name(j.name)}</b>\n{notify.reason(status, error)}\n\n<i>Next try: {when_text(nxt)}</i>"
+            )
         state.record(key, started, status, error, secs, nxt)
         log.info("--- %s: %s in %.1fs, next %s", key, status, secs, _fmt_both(nxt))
+        if status == "ok":
+            notify.send(
+                f"✅ <b>{job_name(j.name)}</b> is done · <i>{notify.took(secs)}</i>\n<i>Next run: {when_text(nxt)}</i>"
+            )
 
         if status != "ok" and i < len(jobs) - 1:
             r_status, _, _ = call_with_timeout(task.open_timeout, lambda: task.recover(phone, tlog), f"{name}.recover")
@@ -377,12 +387,12 @@ def _fmt(dt: datetime | None, tz: ZoneInfo | timezone) -> str:
 
 
 def _fmt_both(dt: datetime | None) -> str:
-    return f"{_fmt(dt, IST)} IST / {_fmt(dt, UTC)} UTC" if dt else "-"
+    return f"{_fmt(dt, local_tz())} local / {_fmt(dt, UTC)} UTC" if dt else "-"
 
 
 def _row(label: str, on: str, pri: int, sched: str, nxt: datetime | None, last: datetime | None, status: str) -> None:
     print(
-        f"{label:30} {on:3} {pri:>3}  {sched:30} {_fmt(nxt, IST):11}  {_fmt(nxt, UTC):11}  "
+        f"{label:30} {on:3} {pri:>3}  {sched:30} {_fmt(nxt, local_tz()):11}  {_fmt(nxt, UTC):11}  "
         f"{_fmt(last, UTC):11}  {status}"
     )
 
@@ -401,7 +411,7 @@ def job_next(name: str, j: Job, state: State, now: datetime) -> datetime | None:
 
 def print_list(tasks: dict[str, Task], state: State, now: datetime) -> None:
     print(
-        f"{'TASK / .job':30} {'ON':3} {'PRI':>3}  {'SCHEDULE':30} {'NEXT IST':11}  {'NEXT UTC':11}  "
+        f"{'TASK / .job':30} {'ON':3} {'PRI':>3}  {'SCHEDULE':30} {'NEXT LOCAL':11}  {'NEXT UTC':11}  "
         f"{'LAST RUN UTC':11}  STATUS"
     )
     for name, t in tasks.items():
@@ -440,11 +450,11 @@ def print_timeline(tasks: dict[str, Task], state: State, now: datetime) -> None:
         elif t.schedule:
             items.append((t.schedule.next_slot(now), name))
     items = sorted((i for i in items if i[0]), key=lambda i: i[0])
-    print(f"{'WHEN IST':11}  {'WHEN UTC':11}  {'IN':>8}  WHAT")
+    print(f"{'WHEN LOCAL':11}  {'WHEN UTC':11}  {'IN':>8}  WHAT")
     for when, what in items:
         mins = max(0, int((when - now).total_seconds() // 60))
         left = "due" if when <= now else (f"{mins // 60}h{mins % 60:02d}m" if mins >= 60 else f"{mins}m")
-        print(f"{_fmt(when, IST):11}  {_fmt(when, UTC):11}  {left:>8}  {what}")
+        print(f"{_fmt(when, local_tz()):11}  {_fmt(when, UTC):11}  {left:>8}  {what}")
     if not items:
         print("(nothing enabled)")
 
