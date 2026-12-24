@@ -14,6 +14,7 @@ collect_stamina = true            # 05:35 + 17:30 IST: Gourmet Feast meat
 intel_mission = true              # 05:35 + 17:30 IST: intel missions
 journey_supplies = true           # 05:35 + 17:30 IST: free journey supplies
 pet_adventure = true              # 05:35 + 17:30 IST: the parts below
+pet_hunt = true                   # when the longest pet hunt is done, until no attempts are left; then 05:32 IST
 claim_rewards = true              # 05:35 + 17:30 IST: the parts below
 arena = true                      # 05:25 IST: the parts below
 alliance_tech_contribution = true # every 250 min: Covenant-Making, bread only
@@ -45,7 +46,6 @@ cassie_recruit = true
 truegold_crucible = true
 
 [parts.pet_adventure]
-hunt = true          # finished hunts: Claim All, then Hunt All
 ally_treasure = true # Ally Treasure: green Claim All
 my_shares = true     # Ally Treasure > My Shares (red dot): tap every Share
 
