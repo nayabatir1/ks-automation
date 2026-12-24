@@ -238,9 +238,9 @@ def handle(text: str) -> str:
             return f"Can't read {arg!r}; use e.g. 2h, 90m, 1h30m"
         until = pause.pause_for(duration, HAND_PAUSE)
         busy = "\nA session is running: it stops after its current job." if runner_busy() else ""
-        return f"Paused until {_fmt_both(until)}.{busy}"
+        return f"🟡 until {_fmt_both(until)}.{busy}"
     if cmd == "resume":
-        return "Resumed: due jobs run within a minute." if pause.resume() else "Was not paused."
+        return "🟢 due jobs run within a minute." if pause.resume() else "Was not paused."
     if cmd == "jobs":
         return jobs_text()
     if cmd in {"on", "off"}:

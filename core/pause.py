@@ -10,6 +10,7 @@ import logging
 from datetime import datetime, timedelta
 
 import config
+from core import notify
 from core.schedule import utcnow
 
 log = logging.getLogger("runner")
@@ -25,6 +26,7 @@ def get() -> dict | None:
     if until <= utcnow():
         config.PAUSE_FILE.unlink(missing_ok=True)
         log.info("Pause (%s) is over; running all pending jobs", data.get("reason", ""))
+        notify.send(f"🟢 the pause ({data.get('reason', '')}) is over; due jobs run now.")
         return None
     return {"until": until, "reason": data.get("reason", "")}
 

@@ -32,7 +32,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import config
-from core import pause
+from core import notify, pause
 from core.loader import load_tasks
 from core.phone import Phone, PhoneError, device_state
 from core.schedule import utcnow
@@ -102,7 +102,7 @@ def prune_failures():
                 f.unlink(missing_ok=True)
 
 
-def check_session_taken(phone: Phone, task: Task, name: str) -> bool:
+def check_session_taken(phone: Phone, task: Task, name: str, what: str = "") -> bool:
     """After a failure: is the account in use on another device (you're playing)? Then pause and don't fight
     for the session — reconnecting would kick you off. The jobs stay due and run after the pause."""
     try:
@@ -115,6 +115,10 @@ def check_session_taken(phone: Phone, task: Task, name: str) -> bool:
         )
         log.warning(
             "=== %s: the account is in use on another device; not reconnecting, paused until %s", name, _fmt_both(until)
+        )
+        notify.send(
+            f"🟡 account in use on another device ({what or name} stopped). Bot paused until {_fmt_both(until)}; "
+            "/resume to end it sooner."
         )
     return taken
 
@@ -195,6 +199,7 @@ def run_simple(phone: Phone, name: str, task: Task, state: State) -> bool:
     try:
         if status != "ok":
             save_failure(phone, name)
+            notify.send(f"🔴 {name} ({status})\n{error}")
     finally:
         close_app(phone, task)
 
@@ -266,7 +271,7 @@ def run_jobs(phone: Phone, name: str, task: Task, state: State, jobs: list[Job],
     tlog = logging.getLogger(f"task.{name}")
     status, error, _ = call_with_timeout(task.open_timeout, lambda: open_app(phone, task, tlog), f"{name}.open")
     if status != "ok":
-        if check_session_taken(phone, task, name):
+        if check_session_taken(phone, task, name, "opening the game"):
             close_app(phone, task)
             return True  # not an error: jobs stay due and run after the pause
         # can't even open the app: push every job back by its retry time (no hammering every minute)
@@ -276,6 +281,7 @@ def run_jobs(phone: Phone, name: str, task: Task, state: State, jobs: list[Job],
             close_app(phone, task)
         for j in jobs:
             state.record(f"{name}.{j.name}", utcnow(), status, f"app did not open: {error}", 0, retry_at(j))
+        notify.send(f"🔴 the game didn't open ({status})\n{error}\nJobs waiting: {', '.join(j.name for j in jobs)}")
         return False
 
     ok = True
@@ -318,7 +324,7 @@ def run_batch(
             return next_time(j, result)
 
         status, error, nxt = call_with_timeout(timeout, work, key)
-        if status != "ok" and check_session_taken(phone, task, name):
+        if status != "ok" and check_session_taken(phone, task, name, j.name):
             return ok, True  # job state untouched: it runs again after the pause
         if status == "error" and task.dismiss_blocker(phone, jlog):  # e.g. a new pop-up covered what it looked for
             log.info("--- %s: a pop-up was in the way; closed it, running the job again", key)
@@ -328,6 +334,7 @@ def run_batch(
             ok = False
             nxt = retry_at(j)
             save_failure(phone, key)
+            notify.send(f"🔴 {j.name} ({status})\n{error}\nNext try {_fmt_both(nxt)}")
         state.record(key, started, status, error, secs, nxt)
         log.info("--- %s: %s in %.1fs, next %s", key, status, secs, _fmt_both(nxt))
 
