@@ -76,20 +76,34 @@ def acquire_lock(wait: bool = False):
     return fh
 
 
-def save_failure(phone: Phone, name: str) -> None:
-    """Screenshot + all OCR text with coordinates, so you can debug from the terminal. Old ones are pruned."""
+_fail_screen = None  # the screen when the last job's wait ran out (ElementNotFound.screen), before its clean-up
+
+
+def save_failure(phone: Phone, name: str) -> Path | None:
+    """Screenshot + all OCR text with coordinates, so you can debug from the terminal. Old ones are pruned.
+    Also NAME_moment.jpg: the screen when it failed, if a wait ran out (the job's clean-up changes it after).
+    Returns the picture to send with the alert: the moment one if there is one."""
+    global _fail_screen
     config.FAILURE_DIR.mkdir(parents=True, exist_ok=True)
     base = f"{config.FAILURE_DIR}/{name}_{utcnow():%Y%m%d-%H%M%S}"  # not with_suffix: names contain dots
+    moment, _fail_screen = _fail_screen, None
+    photo = None
     try:
-        img = phone.screen()  # what the screen shows *now*
         import cv2
 
+        if moment is not None:
+            cv2.imwrite(f"{base}_moment.jpg", moment, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            photo = Path(f"{base}_moment.jpg")
+            log.info("Saved %s (the screen when it failed)", photo)
+        img = phone.screen()  # what the screen shows *now*
         cv2.imwrite(f"{base}.jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
         phone.save_ocr(Path(f"{base}.txt"), img)
+        photo = photo or Path(f"{base}.jpg")
         log.info("Saved %s.jpg and %s.txt (OCR text with tap coordinates)", base, base)
     except Exception as e:  # noqa: BLE001 — a failure snapshot must never crash the runner
         log.warning("Could not save failure snapshot: %s", e)
     prune_failures()
+    return photo
 
 
 def prune_failures():
@@ -161,6 +175,8 @@ def call_with_timeout(seconds: int, fn: Callable[[], Any], label: str) -> tuple[
         return "timeout", f"exceeded {seconds}s", None
     except Exception as e:
         signal.alarm(0)
+        global _fail_screen
+        _fail_screen = getattr(e, "screen", None)
         log.exception("=== %s: FAILED", label)
         return "error", f"{type(e).__name__}: {e}", None
     finally:
@@ -202,8 +218,8 @@ def run_simple(phone: Phone, name: str, task: Task, state: State) -> bool:
         status, error, _ = call_with_timeout(timeout, work, name)
     try:
         if status != "ok":
-            save_failure(phone, name)
-            notify.send(f"🔴 <b>{job_name(name)}</b>\n{notify.reason(status, error)}")
+            photo = save_failure(phone, name)
+            notify.send(f"🔴 <b>{job_name(name)}</b>\n{notify.reason(status, error)}", photo)
     finally:
         close_app(phone, task)
 
@@ -282,13 +298,15 @@ def run_jobs(phone: Phone, name: str, task: Task, state: State, jobs: list[Job],
             return True  # not an error: jobs stay due and run after the pause
         # can't even open the app: push every job back by its retry time (no hammering every minute)
         try:
-            save_failure(phone, name)
+            photo = save_failure(phone, name)
         finally:
             close_app(phone, task)
         for j in jobs:
             state.record(f"{name}.{j.name}", utcnow(), status, f"app did not open: {error}", 0, retry_at(j))
         waiting = ", ".join(job_name(j.name) for j in jobs)
-        notify.send(f"🔴 <b>The game didn't open</b>\n{notify.reason(status, error)}\n\n<i>Waiting: {waiting}</i>")
+        notify.send(
+            f"🔴 <b>The game didn't open</b>\n{notify.reason(status, error)}\n\n<i>Waiting: {waiting}</i>", photo
+        )
         return False
 
     ok = True
@@ -349,9 +367,10 @@ def run_batch(
             nxt = task.previous_next_at
         if status != "ok":
             ok = False
-            save_failure(phone, key)
+            photo = save_failure(phone, key)
             notify.send(
-                f"🔴 <b>{job_name(j.name)}</b>\n{notify.reason(status, error)}\n\n<i>Next try: {when_text(nxt)}</i>"
+                f"🔴 <b>{job_name(j.name)}</b>\n{notify.reason(status, error)}\n\n<i>Next try: {when_text(nxt)}</i>",
+                photo,
             )
         state.record(key, started, status, error, secs, nxt)
         log.info("--- %s: %s in %.1fs, next %s", key, status, secs, _fmt_both(nxt))

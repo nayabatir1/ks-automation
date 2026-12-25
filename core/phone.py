@@ -346,8 +346,20 @@ class Phone:
                 log.debug("Found %s at %s", _describe(text, image, region), m.center)
                 return m
             if time.time() >= end:
-                raise ElementNotFound(f"Not found after {timeout}s: {_describe(text, image, region)}")
+                raise self._missed(f"Not found after {timeout}s: {_describe(text, image, region)}", timeout)
             time.sleep(config.POLL_INTERVAL)
+
+    def _missed(self, message: str, timeout: float) -> ElementNotFound:
+        """The error for a wait that ran out, with the whole screen at that moment (err.screen) after a real wait
+        (5 s or more): the failure snapshot is taken later, after the job's clean-up has changed the screen.
+        Short checks (exists) skip the screenshot: they miss on purpose all the time."""
+        err = ElementNotFound(message)
+        if timeout >= 5:
+            try:
+                err.screen = self.screen()
+            except PhoneError:
+                pass
+        return err
 
     def wait_gone(
         self,
@@ -380,7 +392,7 @@ class Phone:
                     self.last_match = m
                     return i
             if time.time() >= end:
-                raise ElementNotFound(f"None of {[_describe(**t) for t in targets]} appeared within {timeout}s")
+                raise self._missed(f"None of {[_describe(**t) for t in targets]} appeared within {timeout}s", timeout)
             time.sleep(config.POLL_INTERVAL)
 
     # ------------------------------------------------------------------ input
