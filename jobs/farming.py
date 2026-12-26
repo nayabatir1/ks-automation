@@ -44,8 +44,11 @@ from regions import (
     AUTO_JOIN_MINUS_X,
     AUTO_JOIN_PLUS_X,
     AUTO_JOIN_STOP,
+    AUTO_JOIN_TICK_UP,
+    AUTO_JOIN_TICK_X,
     AUTO_JOIN_TITLE,
     AUTO_JOIN_TRACK_X,
+    AUTO_JOIN_TYPES,
     DEPLOY_BUTTON,
     HERO_FACE,
     HERO_MINUS,
@@ -212,7 +215,8 @@ def set_queue_limit(app: Kingshot, phone: Phone, log: Logger) -> None:
     """Search panel -> Terror -> Auto Join (flag, bottom right): Stop it if it runs (orange Stop), set the Queue Limit
     to auto_join_limit() with "-" / "+" (the number box is read after each tap), Enable (a fresh 8 h), close the
     pop-up and the search panel. A limit of 0 (farming and secured gathering use every march): Auto-Join is stopped
-    and left off."""
+    and left off. Select type: every rally type ticked except those whose team rewards are all claimed; all of
+    them claimed: Auto-Join is left off."""
     limit = auto_join_limit()
     if limit <= 0:
         stop_auto_join(app, phone, log)
@@ -235,6 +239,11 @@ def set_queue_limit(app: Kingshot, phone: Phone, log: Logger) -> None:
         time.sleep(0.7)
     else:
         raise RuntimeError(f"the Auto-Join Queue Limit isn't {limit} after tapping -/+; not enabling")
+    if not set_rally_types(phone, log):  # every type's team rewards are claimed: nothing left to join
+        log.info("auto-join: left off (every rally type's team rewards are claimed)")
+        close_auto_join(phone)
+        on_world_map(phone)
+        return
     if not button_is(phone.screen(), AUTO_JOIN_ENABLE, hues=(75, 105)):  # teal "Enable" (or "Restart")
         raise RuntimeError("Auto-Join: the Enable button isn't teal; not tapping")
     phone.tap_xy(*mid(AUTO_JOIN_ENABLE))
@@ -245,6 +254,52 @@ def set_queue_limit(app: Kingshot, phone: Phone, log: Logger) -> None:
     log.info("auto-join: enabled with Queue Limit %d", limit)
     close_auto_join(phone)
     on_world_map(phone)  # Back closes the search panel
+
+
+RALLY_CLAIMED = re.compile(r"claimed\D*([\dOo]+)\s*/\s*([\dOo]+)", re.IGNORECASE)
+
+
+def ticked(img: Image, y: int) -> bool:
+    """The Select type checkbox at this row has its (pale) green tick."""
+    hsv = cv2.cvtColor(img[y - 25 : y + 25, AUTO_JOIN_TICK_X - 25 : AUTO_JOIN_TICK_X + 25], cv2.COLOR_BGR2HSV)
+    return float(((hsv[:, :, 0] >= 45) & (hsv[:, :, 0] <= 80) & (hsv[:, :, 1] > 50)).mean()) > 0.15
+
+
+def set_rally_types(phone: Phone, log: Logger) -> bool:
+    """Select type: every rally type ticked, except those whose team rewards are all claimed ("Team rewards
+    claimed: 50/50"): those are unticked. A box that doesn't change after a tap, or rows that don't read, are only
+    logged: Auto-Join is still enabled as before. False if every type is used up (Auto-Join stays off then)."""
+    phone.forget_screen()
+    img = phone.screen()
+    lines = vision.ocr_lines(img, AUTO_JOIN_TYPES)
+    rows = []
+    for line in lines:
+        m = RALLY_CLAIMED.search(line.text)
+        if not m:
+            continue
+        got, cap = (int(g.replace("O", "0").replace("o", "0")) for g in m.groups())
+        y = line.center[1]
+        above = [n for n in lines if y - 80 < n.center[1] < y - 20 and not RALLY_CLAIMED.search(n.text)]
+        rows.append((above[-1].text if above else "?", got, cap, y - AUTO_JOIN_TICK_UP))
+    if not rows:
+        log.warning("auto-join: no rally types read (Select type); left as they are")
+        return True
+    done = []
+    for name, got, cap, y in rows:
+        want = got < cap
+        for _ in range(2):  # a tap can be ignored: look again
+            if ticked(img, y) == want:
+                break
+            phone.tap_xy(AUTO_JOIN_TICK_X, y)
+            time.sleep(0.6)
+            phone.forget_screen()
+            img = phone.screen()
+        else:
+            if ticked(img, y) != want:
+                log.warning("auto-join: %s didn't %s", name, "tick" if want else "untick")
+        done.append(f"{name} {got}/{cap} {'on' if ticked(img, y) else 'off'}")
+    log.info("auto-join types: %s", ", ".join(done))
+    return any(got < cap for _, got, cap, _ in rows)
 
 
 def stop_auto_join(app: Kingshot, phone: Phone, log: Logger) -> None:

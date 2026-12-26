@@ -1,11 +1,12 @@
 """Kingshot job: pet adventure. 00:05 + 12:00 UTC (5:35am + 5:30pm IST), after intel_mission.
 
-World map -> side panel -> Daily tab -> Pet Adventure's arrow, then the parts (each can be switched off in jobs.toml):
-- ally_treasure: Ally Treasure (bottom right) -> its "Claim All" (green) -> tap away the rewards -> close (X)
+World map -> paw -> Beast Cage -> Adventure (as pet_hunt: the side panel's Daily row hides while the pets are out),
+then the parts (each can be switched off in jobs.toml):
+- ally_treasure: Ally Treasure (bottom right) -> "Alliance Shares" tab -> its "Claim All" (green) -> tap away the
+  rewards -> close (X)
 - my_shares: Ally Treasure -> red dot on "My Shares": that tab -> tap every teal "Share" -> close (X)
-Then Back to the world map. The hunts (Claim All / Hunt All) are their own job: pet_hunt, on the chest timers.
+Then back to the town. The hunts (Claim All / Hunt All) are their own job: pet_hunt, on the chest timers.
 Each button only when it's there and in its colour; Ally Treasure has no Claim All once the day's claims are used.
-No Pet Adventure row in the Daily tab (hidden once done): nothing to do.
 """
 
 from __future__ import annotations
@@ -19,13 +20,11 @@ import cv2
 from core import vision
 from core.schedule import At
 from core.task import job, run_parts
-from jobs.online_rewards import ROW_BUTTON_X, close_panel, find_daily_row, open_daily_tab
 from regions import (
     ALLY_CLAIM_ALL,
     ALLY_CLOSE,
     ALLY_TITLE,
     PET_ALLY_TREASURE,
-    PET_TITLE,
     REWARDS_EXIT,
 )
 
@@ -40,6 +39,7 @@ GREEN = (60, 80)  # hue of a green button (~70)
 TEAL = (85, 100)  # hue of the teal Hunt All (~91)
 BLANK_SPOT = (540, 250)  # "Tap anywhere to exit" the rewards
 MY_SHARES_TAB = (297, 718)  # Ally Treasure: the "My Shares" tab (left; "Alliance Shares" is right)
+ALLIANCE_SHARES_TAB = (783, 718)  # ...the "Alliance Shares" tab: the chests to claim
 MY_SHARES_DOT = (495, 640, 560, 700)  # its red dot (top right of the tab): a chest of ours to share
 ALLY_LIST = (0.6, 0.33, 0.95, 0.83)  # Ally Treasure: the list's buttons (teal Share / View at the right of each row)
 SHARE = re.compile(r"^Share$")  # the button only, not the "My Shares" / "Alliance Shares" tabs
@@ -48,24 +48,18 @@ MAX_SHARE_SCROLLS = 10  # the list's end is found by the screen not moving; this
 
 @job(schedule=At("00:05", "12:00", tz="UTC"), priority=113)  # 5:35am + 5:30pm IST, after intel_mission (110)
 def pet_adventure(app: Kingshot, phone: Phone, log: Logger):
-    open_daily_tab(app, phone, log)
-    row = find_daily_row(phone, "Pet Adventure")
-    if not row:  # hidden once done for now ("Hide after mission completion"): nothing to do
-        log.info("no Pet Adventure row in the Daily tab (hidden: done for now)")
-        close_panel(phone)
-        return
-    phone.tap_xy(ROW_BUTTON_X, row.center[1] + 23)  # its arrow
-    phone.wait_for(text="Pet Adventure", region=PET_TITLE, timeout=10)
-    log.info("pet adventure open")
+    from jobs.pet_hunt import close_pet_adventure, open_pet_adventure  # pet_hunt imports this file
 
+    open_pet_adventure(phone, log)
     run_parts(app, phone, log, {"ally_treasure": ally_treasure, "my_shares": my_shares})
-    phone.back()  # Pet Adventure -> world map
-    time.sleep(1.5)
+    close_pet_adventure(phone)
 
 
 def ally_treasure(app: Kingshot, phone: Phone, log: Logger) -> None:
     """Ally Treasure: the alliance's shared chests -> its green Claim All."""
     open_ally_treasure(phone)
+    phone.tap_xy(*ALLIANCE_SHARES_TAB)  # it opens there, unless My Shares was the last tab
+    time.sleep(1)
     if claim(phone, log, "Claim All", ALLY_CLAIM_ALL, GREEN):
         log.info("ally treasure claimed")
     else:
