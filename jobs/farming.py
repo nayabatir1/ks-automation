@@ -124,6 +124,7 @@ def farming(app: Kingshot, phone: Phone, log: Logger):
     def queue_part(app: Kingshot, phone: Phone, log: Logger) -> None:
         if not (refresh or app.parts or not load_farming().get("queue_limit_set")):
             log.info("auto-join: Queue Limit already set this round")
+            check_auto_join(app, phone, log)  # a rally type can run out between rounds
             return
         save_farming(queue_limit_set=False)  # stays False if this fails: the next run sets it again
         set_queue_limit(app, phone, log)
@@ -228,7 +229,18 @@ def set_queue_limit(app: Kingshot, phone: Phone, log: Logger) -> None:
         )
         return
     open_auto_join(app, phone, log)
-    stop_if_running(phone, log)  # Stop puts the Queue Limit back to 6
+    configure_auto_join(phone, log, limit)
+
+
+def configure_auto_join(phone: Phone, log: Logger, limit: int) -> None:
+    """On the open Auto-Join pop-up: Stop (if it runs), Select type, Queue Limit, Enable (if any rally type has
+    team rewards left; otherwise it's left off), then close the pop-up and the search panel."""
+    stop_if_running(phone, log)  # Stop puts the Queue Limit back to 6; the boxes ignore taps while it runs
+    if not set_rally_types(phone, log):  # every type's team rewards are claimed: nothing left to join
+        log.info("auto-join: left off (every rally type's team rewards are claimed)")
+        close_auto_join(phone)
+        on_world_map(phone)
+        return
     for _ in range(total_marches() * 2):  # a tap can be ignored: read again after each one
         value, row_y = queue_limit(phone)
         if value == limit:
@@ -239,11 +251,7 @@ def set_queue_limit(app: Kingshot, phone: Phone, log: Logger) -> None:
         time.sleep(0.7)
     else:
         raise RuntimeError(f"the Auto-Join Queue Limit isn't {limit} after tapping -/+; not enabling")
-    if not set_rally_types(phone, log):  # every type's team rewards are claimed: nothing left to join
-        log.info("auto-join: left off (every rally type's team rewards are claimed)")
-        close_auto_join(phone)
-        on_world_map(phone)
-        return
+    phone.forget_screen()
     if not button_is(phone.screen(), AUTO_JOIN_ENABLE, hues=(75, 105)):  # teal "Enable" (or "Restart")
         raise RuntimeError("Auto-Join: the Enable button isn't teal; not tapping")
     phone.tap_xy(*mid(AUTO_JOIN_ENABLE))
@@ -265,12 +273,8 @@ def ticked(img: Image, y: int) -> bool:
     return float(((hsv[:, :, 0] >= 45) & (hsv[:, :, 0] <= 80) & (hsv[:, :, 1] > 50)).mean()) > 0.15
 
 
-def set_rally_types(phone: Phone, log: Logger) -> bool:
-    """Select type: every rally type ticked, except those whose team rewards are all claimed ("Team rewards
-    claimed: 50/50"): those are unticked. A box that doesn't change after a tap, or rows that don't read, are only
-    logged: Auto-Join is still enabled as before. False if every type is used up (Auto-Join stays off then)."""
-    phone.forget_screen()
-    img = phone.screen()
+def rally_types(img: Image) -> list[tuple[str, int, int, int]]:
+    """Select type rows: (name, team rewards claimed, cap, checkbox y)."""
     lines = vision.ocr_lines(img, AUTO_JOIN_TYPES)
     rows = []
     for line in lines:
@@ -281,6 +285,45 @@ def set_rally_types(phone: Phone, log: Logger) -> bool:
         y = line.center[1]
         above = [n for n in lines if y - 80 < n.center[1] < y - 20 and not RALLY_CLAIMED.search(n.text)]
         rows.append((above[-1].text if above else "?", got, cap, y - AUTO_JOIN_TICK_UP))
+    return rows
+
+
+def check_auto_join(app: Kingshot, phone: Phone, log: Logger) -> None:
+    """Between rounds: open Auto-Join and look. Every box as it should be (ticked = team rewards left) and running
+    (or off with nothing left): close it untouched. Otherwise the full set-up: Stop, Select type, Queue Limit,
+    Enable."""
+    limit = auto_join_limit()
+    if limit <= 0:
+        return
+    open_auto_join(app, phone, log)
+    img = phone.screen()
+    rows = rally_types(img)
+    running = button_is(img, AUTO_JOIN_STOP, hues=(5, 25))
+    left = any(got < cap for _, got, cap, _ in rows)
+    wrong = [name for name, got, cap, y in rows if ticked(img, y) != (got < cap)]
+    if rows and not wrong and running == left:
+        log.info("auto-join: rally types as they should be (%s)", ", ".join(f"{n} {g}/{c}" for n, g, c, _ in rows))
+        close_auto_join(phone)
+        on_world_map(phone)
+        return
+    log.info(
+        "auto-join: %s; setting it up again",
+        f"to change: {', '.join(wrong)}"
+        if wrong
+        else ("not running" if left else "running with every rally type used up")
+        if rows
+        else "types don't read",
+    )
+    configure_auto_join(phone, log, limit)
+
+
+def set_rally_types(phone: Phone, log: Logger) -> bool:
+    """Select type: every rally type ticked, except those whose team rewards are all claimed ("Team rewards
+    claimed: 50/50"): those are unticked. A box that doesn't change after a tap, or rows that don't read, are only
+    logged: Auto-Join is still enabled as before. False if every type is used up (Auto-Join stays off then)."""
+    phone.forget_screen()
+    img = phone.screen()
+    rows = rally_types(img)
     if not rows:
         log.warning("auto-join: no rally types read (Select type); left as they are")
         return True
