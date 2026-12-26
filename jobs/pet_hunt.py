@@ -5,7 +5,8 @@ rewards -> teal "Hunt All" (a pet to every free chest, one attempt each, even wh
 read "Remaining attempts today: N" and the chest timers (3 h per hunt) -> Back twice to the world map.
 Next run: when the longest timer ends (+ a minute), so every pet is back to claim and send again. No timers and no
 attempts left: the daily reset (00:00 UTC), when the attempts are full again. (Built 2026-12-24.)
-Ally Treasure and My Shares stay in pet_adventure (twice a day).
+Ally Treasure (pet_adventure's parts, twice a day) also here when its box has a red dot: a claimed hunt can bring a
+chest to share (My Shares), or chests to claim (Alliance Shares). Each only if that part is on in jobs.toml.
 """
 
 from __future__ import annotations
@@ -16,12 +17,12 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import config
-from core import vision
+from core import switches, vision
 from core.schedule import utcnow
 from core.task import job
 from core.timeparse import parse_duration
 from jobs.farming import to_world_map, white_text
-from jobs.pet_adventure import GREEN, TEAL, claim, press
+from jobs.pet_adventure import GREEN, TEAL, ally_treasure, ally_treasure_dot, claim, my_shares, press
 from regions import NAV_REGION, PET_BUTTON, PET_TITLE
 
 if TYPE_CHECKING:
@@ -48,6 +49,12 @@ def pet_hunt(app: Kingshot, phone: Phone, log: Logger) -> datetime | timedelta:
     if press(phone, "Hunt All", PET_BUTTON, TEAL, timeout=4):  # it shows a moment after the claim
         time.sleep(2.5)
         log.info("hunt all: pets sent out")
+    if ally_treasure_dot(phone):  # a chest to share (a claimed hunt brings one) or to claim
+        log.info("ally treasure has a red dot")
+        if switches.part_on("pet_adventure", "my_shares"):
+            my_shares(app, phone, log)
+        if switches.part_on("pet_adventure", "ally_treasure"):
+            ally_treasure(app, phone, log)
     phone.forget_screen()
     img = phone.screen()
     attempts = read_attempts(img)

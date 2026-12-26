@@ -92,6 +92,14 @@ def my_shares(app: Kingshot, phone: Phone, log: Logger) -> None:
     close_ally_treasure(phone)
 
 
+ALLY_DOT = (965, 2135, 1035, 2205)  # Pet Adventure: the red dot on the Ally Treasure box (a chest to share or claim)
+
+
+def ally_treasure_dot(phone: Phone) -> bool:
+    phone.forget_screen()
+    return red_dot(phone.screen(), ALLY_DOT)
+
+
 def open_ally_treasure(phone: Phone) -> None:
     phone.tap_xy(*PET_ALLY_TREASURE)
     phone.wait_for(text="Ally Treasure", region=ALLY_TITLE, timeout=10)
