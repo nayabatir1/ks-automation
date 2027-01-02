@@ -674,34 +674,49 @@ def on_world(phone: Phone, timeout: float = 1) -> bool:
         return False
 
 
-def marches_out(phone: Phone) -> int:
-    """How many marches are out: the rows of the Marching list (world map, left), counted by the teal button at
-    each row's right end (recall / view / speed-up). The "N/6" counter isn't used: it sits on the animated portal
-    and misreads. A folded-up list (only its "Marching" title) is opened first."""
+def first_row_y(img: Image) -> int:
+    """Centre y of the Marching list's first row: the top of the first teal button in the recall column. The list
+    moves (an event banner under the profile pushes it ~35 px down), so it's found, not fixed. MARCH_ROW_Y if
+    there's no button (no march out)."""
+    x1, x2 = MARCH_RECALL_X - 23, MARCH_RECALL_X + 24
+    hsv = cv2.cvtColor(img[470:800, x1:x2], cv2.COLOR_BGR2HSV)
+    teal = ((hsv[:, :, 0] >= 86) & (hsv[:, :, 0] <= 98) & (hsv[:, :, 1] > 80)).mean(axis=1) > 0.4
+    top = int(teal.argmax()) if teal.any() else None
+    return MARCH_ROW_Y if top is None else 470 + top + 26
+
+
+def marches_out(phone: Phone) -> tuple[int, int]:
+    """How many marches are out, and the first row's centre y: the rows of the Marching list (world map, left),
+    counted by the teal button at each row's right end (recall / view / speed-up). The "N/6" counter isn't used: it
+    sits on the animated portal and misreads. A folded-up list (only its "Marching" title) is opened first."""
     for _ in range(2):
         phone.forget_screen()
         img = phone.screen()
+        top = first_row_y(img)
         n = 0
         while n < total_marches():
-            y = MARCH_ROW_Y + MARCH_ROW_STEP * n
+            y = top + MARCH_ROW_STEP * n
             box = (MARCH_RECALL_X - 23, y - 22, MARCH_RECALL_X + 24, y + 22)
             if not (vision.coloured_share(img, box) > 0.5 and 86 <= vision.median_hue(img, box) <= 98):
                 break
             n += 1
-        if n or not phone.exists(text="Marching", region=MARCHING_TITLE):
-            return n
-        phone.tap_xy(*mid_region(MARCHING_TITLE))  # folded up: open it
+        if n:
+            return n, top
+        title = phone.find(text="Marching", region=MARCHING_TITLE, reuse=True)
+        if not title:
+            return 0, top
+        phone.tap_xy(*title.center)  # folded up: open it
         time.sleep(1)
-    return 0
+    return 0, MARCH_ROW_Y
 
 
 def march_rows(phone: Phone) -> list[March]:
     """The marches in the list, top to bottom (see March)."""
-    out = marches_out(phone)
+    out, top = marches_out(phone)
     img = phone.last_screen
     rows = []
     for i in range(out):
-        y = MARCH_ROW_Y + MARCH_ROW_STEP * i
+        y = top + MARCH_ROW_STEP * i
         x1, y1, x2, y2 = MARCH_BADGE
         hsv = cv2.cvtColor(img[y + y1 : y + y2, x1:x2], cv2.COLOR_BGR2HSV)
         secured = int(((hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 215)).sum()) > 50

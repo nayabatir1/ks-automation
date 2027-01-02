@@ -166,9 +166,9 @@ SAME_TARGET_CANCEL = (0.05, 0.58, 0.5, 0.66)  # "Other Troops are marching towar
 MARCH_QUEUE = (0.05, 0.3, 0.55, 0.64)  # side panel > Wilderness: "March Queue" and its 6 rows
 QUEUE_ROW_Y = 790  # ...first row starts here (pixels); one row every QUEUE_ROW_STEP
 QUEUE_ROW_STEP = 110
-MARCHING_TITLE = (0.05, 0.17, 0.2, 0.2)  # world map: the word "Marching" (no list = no march out)
+MARCHING_TITLE = (0.02, 0.15, 0.35, 0.23)  # world map: the word "Marching" (no list = no march out)
 MARCHING_COUNT = (290, 410, 385, 460)  # world map: "N/6" of "Marching N/6" (left, under the profile; pixels)
-MARCH_ROW_Y = 515  # ...first march row's centre y; each next row MARCH_ROW_STEP lower
+MARCH_ROW_Y = 515  # ...first march row's usual centre y (it moves: found by farming.first_row_y); each next row MARCH_ROW_STEP lower
 MARCH_ROW_STEP = 90
 MARCH_BADGE = (55, 8, 85, 32)  # ...a row's icon corner (x1, dy1, x2, dy2 from the row's y): white badge = secured
 MARCH_RECALL_X = 328  # ...the row's teal return arrow (recall; "Returning" rows show a speed-up there: never)
